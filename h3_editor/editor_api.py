@@ -1199,6 +1199,24 @@ async def summary(request):
     return web.json_response(store.describe(read_project(request.match_info["name"])))
 
 
+async def clip_prompt_preview(request):
+    """Return the exact compiled H3 prompt for a clip (supporting unsaved in-memory edits)."""
+    body = await request.json()
+    data = body.get("project")
+    if not isinstance(data, dict):
+        data = read_project(request.match_info["name"])
+    clip = body.get("clip")
+    if not isinstance(clip, dict):
+        clip_id = body.get("clip_id") or body.get("clip")
+        clip = next((c for c in data.get("clips", []) if c.get("id") == clip_id), None)
+    if not isinstance(clip, dict):
+        raise web.HTTPBadRequest(text="clip is required")
+    return web.json_response({
+        "prompt": store.clip_prompt(data, clip),
+        "references": bool(store.has_references(data, clip)),
+    })
+
+
 CUT_SCORES = {}
 
 
@@ -4642,6 +4660,7 @@ ROUTES = (
     ("GET", "/h3take/api/project/{name}/storage", "project_storage"),
     ("POST", "/h3take/api/project/{name}/storage", "project_storage"),
     ("GET", "/h3take/api/project/{name}/summary", "summary"),
+    ("POST", "/h3take/api/project/{name}/prompt", "clip_prompt_preview"),
     ("GET", "/h3take/api/project/{name}/motion", "motion_pipeline_status"),
     ("GET", "/h3take/api/project/{name}/motion/preview", "motion_preview"),
     ("POST", "/h3take/api/project/{name}/motion/cache/clear", "motion_cache_clear"),

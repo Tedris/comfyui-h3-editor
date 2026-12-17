@@ -6242,6 +6242,79 @@ function helpToggle() {
   return button;
 }
 
+function compiledPromptSection(clip) {
+  const pre = document.createElement("pre");
+  pre.className = "compiled-prompt";
+  pre.textContent = "Open to preview the exact prompt sent to MiniMax H3.";
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = "Built live from your Shot, Cast, Dialogue, and Project Look fields.";
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "quiet small";
+  copy.textContent = "Copy";
+  copy.disabled = true;
+  const refresh = document.createElement("button");
+  refresh.type = "button";
+  refresh.className = "quiet small";
+  refresh.textContent = "Refresh";
+  const actions = document.createElement("div");
+  actions.className = "compiled-prompt-actions";
+  actions.append(refresh, copy);
+  const bar = document.createElement("div");
+  bar.className = "compiled-prompt-bar";
+  bar.append(hint, actions);
+
+  let latest = "";
+  let requestId = 0;
+  const load = async () => {
+    const live = clipOf(clip.id) || clip;
+    if (!state.folder || !state.project) return;
+    const seq = ++requestId;
+    pre.textContent = "Loading...";
+    try {
+      const payload = {
+        project: {
+          style: state.project.style,
+          language: state.project.language,
+          cast: state.project.cast || [],
+          clips: [live],
+          timeline: state.project.timeline || [],
+        },
+        clip: live,
+      };
+      const res = await postJson("/project/" + encodeURIComponent(state.folder) + "/prompt", payload);
+      if (seq !== requestId) return;
+      latest = String(res.prompt || "");
+      pre.textContent = latest || "(empty)";
+      copy.disabled = !latest;
+      hint.textContent = res.references
+        ? "Full 6-section reference prompt (ref2va)."
+        : "3-field prompt-only format (fl2va).";
+    } catch (error) {
+      if (seq !== requestId) return;
+      pre.textContent = "Could not load compiled prompt: " + (error.message || error);
+      copy.disabled = true;
+    }
+  };
+  refresh.addEventListener("click", () => load());
+  copy.addEventListener("click", async () => {
+    if (!latest) return;
+    try {
+      await navigator.clipboard.writeText(latest);
+      toast("Copied compiled H3 prompt.");
+    } catch (_) {
+      toast("Could not access clipboard.", true);
+    }
+  });
+  const box = disclosure("Compiled H3 prompt", false, "", [bar, pre], "note");
+  box.addEventListener("toggle", () => {
+    if (box.open) load();
+  });
+  if (box.open) load();
+  return box;
+}
+
 function renderInspector() {
   drawInspector();
   tidyHints($("inspBody"));
@@ -6517,6 +6590,7 @@ function drawInspector() {
     parts.push(disclosure("Model and LoRAs", custom || own > 0,
       [custom ? profileOf(clip.profile).title : "", own ? (own === 1 ? "1 LoRA" : own + " LoRAs") : ""].filter(Boolean).join(", "),
       [...clipModel(clip), ...loras], "model"));
+    if (!clip.motion) parts.push(compiledPromptSection(clip));
   }
 
   const seed = field("Seed", clip.seed ?? "", (v) => {
@@ -12576,10 +12650,10 @@ function shotCard(shot, title = null) {
     card.append(head);
   }
   const list = document.createElement("dl");
-  for (const key of writer.FIELDS) {
+  for (const key of [...writer.FIELDS, "language"]) {
     if (!shot[key]) continue;
     const dt = document.createElement("dt");
-    dt.textContent = writer.LABELS[key];
+    dt.textContent = writer.LABELS[key] || key;
     const dd = document.createElement("dd");
     dd.textContent = shot[key];
     list.append(dt, dd);
@@ -12591,7 +12665,8 @@ function shotCard(shot, title = null) {
 // The writing dialog, for one clip or for a list of new ones. run asks the model and returns
 // what it wrote, show draws that, and apply puts it into the project.
 function openWriter(job) {
-  if (!writer.ready()) return openWriterSetup(() => openWriter(job));
+  const ready = writer.ready();
+  if (!ready && !job.allowNoModel) return openWriterSetup(() => openWriter(job));
   writing.made = null;
   $("writerTitle").textContent = job.title;
   // Which model writes, with a way to choose another without leaving for the Project tab.
@@ -12599,10 +12674,12 @@ function openWriter(job) {
   const using = document.createElement("div");
   using.className = "writer-using";
   const named = document.createElement("span");
-  named.textContent = "Uses " + given.model + (writer.provider(given.type).local ? ", run by this ComfyUI." : " on " + writer.provider(given.type).title + ".");
+  named.textContent = ready
+    ? "Uses " + given.model + (writer.provider(given.type).local ? ", run by this ComfyUI." : " on " + writer.provider(given.type).title + ".")
+    : "No language model set — paste an official H3 prompt to convert it directly, or set up a model.";
   const change = document.createElement("button");
   change.className = "quiet small";
-  change.textContent = "Change";
+  change.textContent = ready ? "Change" : "Set up";
   change.title = "Choose another model or provider";
   change.addEventListener("click", () => {
     if (writing.busy) return;
@@ -12621,13 +12698,19 @@ function openWriter(job) {
   writerNote("");
   $("writerGo").onclick = async () => {
     if (writing.busy) return;
+    const direct = Boolean(job.isDirect && job.isDirect());
+    if (!writer.ready() && !direct) {
+      $("writer").close();
+      openWriterSetup(() => openWriter(job));
+      return;
+    }
     writing.busy = true;
     $("writerGo").disabled = true;
     $("writerUse").disabled = true;
-    writerNote("Writing. A local model can take a minute.");
+    writerNote(direct ? "Converting official H3 prompt..." : "Writing. A local model can take a minute.");
     const folder = state.folder;
     try {
-      const pictures = await writerPictures();
+      const pictures = direct ? [] : await writerPictures();
       if (pictures.length) writerNote("Writing, with " + pictures.length + (pictures.length === 1 ? " picture" : " pictures") + ". A local model can take a minute.");
       const made = await job.run(pictures);
       if (folder !== state.folder || !$("writer").open) return;
@@ -12635,11 +12718,19 @@ function openWriter(job) {
       $("writerPreview").replaceChildren(...job.show(made));
       $("writerUse").textContent = job.use(made);
       $("writerUse").disabled = false;
-      $("writerGo").textContent = "Write again";
+      $("writerGo").textContent = direct ? "Convert again" : "Write again";
       const seen = writer.lastSeen();
-      writerNote("Read it before you use it. Nothing has changed yet."
-        + (seen.blind ? " This model takes no pictures, so it wrote from the text alone." : seen.pictures ? " It was sent " + seen.pictures + (seen.pictures === 1 ? " picture" : " pictures") + "; a model that cannot see writes from the text." : "")
-        + freedNote(seen.freed));
+      if (seen.parsed) {
+        const unmapped = (seen.meta?.unmapped || []).map((s) => s.tag);
+        const extra = unmapped.length
+          ? " Add Cast members for " + unmapped.join(", ") + " and replace them with @Name in What happens."
+          : "";
+        writerNote("Converted directly from the official H3 prompt (no language model needed). Read it before you use it." + extra);
+      } else {
+        writerNote("Read it before you use it. Nothing has changed yet."
+          + (seen.blind ? " This model takes no pictures, so it wrote from the text alone." : seen.pictures ? " It was sent " + seen.pictures + (seen.pictures === 1 ? " picture" : " pictures") + "; a model that cannot see writes from the text." : "")
+          + freedNote(seen.freed));
+      }
     } catch (error) {
       writerNote(error.message, true);
     } finally {
@@ -12730,9 +12821,9 @@ function openRewrite(clip) {
 }
 
 function openWriteShots() {
-  const brief = plainField("Describe the video", "", {
+  const brief = plainField("Describe the video, or paste an official H3 prompt", "", {
     area: true,
-    placeholder: "Who is in it, where it happens, what happens, and what is said. For example: a 20 second teaser for a seaside cafe opening at dawn.",
+    placeholder: "Describe the scene (e.g. a 20 second teaser for a seaside cafe at dawn), or paste an official H3 prompt (subject_definitions / detailed_description) to split it into clips.",
   });
   brief.input.classList.add("big");
   const count = plainField("Shots", 4, { type: "number" });
@@ -12746,11 +12837,13 @@ function openWriteShots() {
   numbers.append(count.wrap, each.wrap);
   openWriter({
     title: "Write shots",
+    allowNoModel: true,
+    isDirect: () => writer.looksLikeOfficialH3Prompt(brief.input.value),
     fields: [brief.wrap, numbers],
     go: "Write shots",
     use: (made) => (made ? "Add " + made.length + (made.length === 1 ? " clip" : " clips") : "Add clips"),
     run: async (pictures) => {
-      if (!brief.input.value.trim()) throw new Error("Describe the video first.");
+      if (!brief.input.value.trim()) throw new Error("Describe the video or paste an official H3 prompt first.");
       return writer.writeShots({ project: state.project, brief: brief.input.value, count: count.input.value, seconds: each.input.value, pictures });
     },
     show: (made) => made.map((shot) => shotCard(shot, shot.name)),
@@ -12761,6 +12854,7 @@ function openWriteShots() {
       for (const shot of made) {
         const clip = { id: uid("c"), name: shot.name, action: shot.action, camera: shot.camera, speaker: shot.speaker, dialogue: shot.dialogue,
           sound: shot.sound, music: shot.music, seconds: shot.seconds, takes: [], active: null };
+        if (shot.language) clip.language = shot.language;
         const cast = castIn(shot.action);
         if (cast.length) clip.cast = cast;
         if (bin) clip.bin = bin.id;

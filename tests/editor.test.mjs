@@ -1331,3 +1331,71 @@ test("castIn and syncMentionedCast match @Name case-insensitively with clean bou
   c.syncMentionedCast(clip, "@tom looks at @mira.");
   assert.deepEqual([...clip.cast], ["p1", "p3"]);
 });
+
+test("official H3 prompt detection and deterministic conversion in Write shots", async () => {
+  const official = [
+    "subject_definitions:",
+    "<Subject 1> is the character in <Picture 1>. (basic description)",
+    "",
+    "<Subject 2> is the scene location in <Picture 2>. (basic scene description)",
+    "",
+    "summary:",
+    "[reference generation + audio reference] highly realistic live-action scene of <Subject 1> in <Subject 2>.",
+    "",
+    "retention_analysis:",
+    "<Picture 1>: fully_preserved - Preserve the character's exact visual identity.",
+    "<Audio 1>: reference - its vocal timbre guides the vocal delivery of <Subject 1> without copying the original signal.",
+    "",
+    "detailed_description:",
+    "[Shot 1]: a close-up shot of <Subject 1> with a shocked expression as the camera pulls in toward her face. Suddenly, she turns around to look behind her.",
+    "At 00:03.000, hard cut to a profile 3/4 shot of <Subject 1> as she turns; her expression is confused. She tilts her head to one side with a questioning look. She hesitantly says, using <Audio 1> as her vocal-timbre reference: <d>[English] Hello?.. Is anyone there?</d> Her tone is hesitant and suspicious.",
+    "At 00:07.000, hard cut to an over-the-shoulder following shot as <Subject 1> begins to walk through <Subject 2>, looking around from side to side.",
+    "",
+    "overall_soundscape:",
+    "interior ambience.",
+    "",
+    "non_diegetic_music:",
+    "N/A",
+  ].join("\n");
+
+  assert.equal(writer.looksLikeOfficialH3Prompt(official), true);
+  assert.equal(writer.looksLikeOfficialH3Prompt("A 20 second teaser for a seaside cafe opening at dawn."), false);
+
+  const project = {
+    language: "English",
+    cast: [
+      { id: "p1", name: "Ana", file: "ana.png", voice: { file: "ana.wav" } },
+      { id: "p2", name: "Hallway", file: "hall.png" },
+    ],
+  };
+  const parsed = writer.parseOfficialH3Prompt(official, project, 5);
+  assert.equal(parsed.shots.length, 3);
+  assert.equal(parsed.unmapped.length, 0);
+
+  assert.equal(parsed.shots[0].seconds, 3);
+  assert.match(parsed.shots[0].action, /@Ana/);
+  assert.equal(parsed.shots[0].camera, "Close-up shot");
+  assert.equal(parsed.shots[0].dialogue, "");
+  assert.equal(parsed.shots[0].sound, "interior ambience.");
+  assert.equal(parsed.shots[0].music, "");
+
+  assert.equal(parsed.shots[1].seconds, 4);
+  assert.equal(parsed.shots[1].dialogue, "Hello?.. Is anyone there?");
+  assert.equal(parsed.shots[1].speaker, "@Ana, hesitant and suspicious");
+  assert.equal(parsed.shots[1].action.includes("<d>"), false);
+  assert.equal(parsed.shots[1].action.includes("<Audio 1>"), false);
+  assert.equal(parsed.shots[1].language, undefined);
+
+  assert.equal(parsed.shots[2].seconds, 5);
+  assert.match(parsed.shots[2].action, /@Ana/);
+  assert.match(parsed.shots[2].action, /@Hallway/);
+
+  // writeShots auto-detects and parses without requiring an LLM endpoint.
+  const shots = await writer.writeShots({ project, brief: official, count: 4, seconds: 5 }, { type: "openai", url: "", model: "", key: "" });
+  assert.equal(shots.length, 3);
+  assert.equal(writer.lastSeen().parsed, true);
+
+  // Without Cast members yet, unmapped subjects are reported clearly.
+  const unmapped = writer.parseOfficialH3Prompt(official, { language: "English", cast: [] }, 4);
+  assert.deepEqual(unmapped.unmapped.map((s) => s.tag), ["<Subject 1>", "<Subject 2>"]);
+});

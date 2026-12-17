@@ -510,6 +510,51 @@ class RefModApiRoutesTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(web.HTTPNotFound):
                     await self.api.refmod_preview(_FakeRequest(query={"file": bad}))
 
+    async def test_clip_prompt_preview_returns_compiled_reference_and_text_prompts(self):
+        class _JsonRequest(_FakeRequest):
+            def __init__(self, body, match_info=None):
+                super().__init__(query={})
+                self._body = body
+                self.match_info = match_info or {"name": "demo"}
+
+            async def json(self):
+                return self._body
+
+        project = {
+            "style": "Highly realistic live-action",
+            "language": "English",
+            "cast": [
+                {"id": "p1", "name": "Ana", "file": "ana.png", "description": "a woman in a dark coat", "voice": {"file": "ana.wav"}},
+                {"id": "p2", "name": "Hallway", "file": "hall.png", "description": "a dim concrete hallway"},
+            ],
+            "clips": [],
+            "timeline": [],
+        }
+        ref_clip = {
+            "id": "c1",
+            "action": "@Ana walks down @Hallway.",
+            "camera": "Profile 3/4 shot",
+            "speaker": "@Ana, hesitant",
+            "dialogue": "Hello?",
+            "sound": "Interior ambience.",
+            "music": "",
+            "cast": ["p1", "p2"],
+        }
+        resp = await self.api.clip_prompt_preview(_JsonRequest({"project": project, "clip": ref_clip}))
+        data = json.loads(resp.text)
+        self.assertTrue(data["references"])
+        self.assertIn("subject_definitions:", data["prompt"])
+        self.assertIn("<Subject 1> is a woman in a dark coat in <Picture 1>.", data["prompt"])
+        self.assertIn("<Subject 2> is a dim concrete hallway in <Picture 2>.", data["prompt"])
+        self.assertIn("<Audio 1> is the voice-timbre reference for <Subject 1> (S1).", data["prompt"])
+        self.assertIn("<d>[English] Hello?</d>", data["prompt"])
+
+        text_clip = {"id": "c2", "action": "Rain falls on a window.", "camera": "Static", "sound": "Soft rain.", "music": ""}
+        resp2 = await self.api.clip_prompt_preview(_JsonRequest({"project": project, "clip": text_clip}))
+        data2 = json.loads(resp2.text)
+        self.assertFalse(data2["references"])
+        self.assertIn("integrated_multimodal_description:", data2["prompt"])
+
 
 if __name__ == "__main__":
     unittest.main()

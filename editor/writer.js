@@ -28,7 +28,7 @@ export const PROVIDERS = [
 ];
 
 export const FIELDS = ["action", "camera", "speaker", "dialogue", "sound", "music"];
-export const LABELS = { name: "Name", action: "What happens", camera: "Camera", speaker: "Who speaks", dialogue: "What they say", sound: "Sound", music: "Music", seconds: "Seconds" };
+export const LABELS = { name: "Name", action: "What happens", camera: "Camera", speaker: "Who speaks", dialogue: "What they say", language: "Language", sound: "Sound", music: "Music", seconds: "Seconds" };
 export const LIMITS = { shots: [1, 12], seconds: [2, 8] };
 
 export function settings() {
@@ -301,6 +301,7 @@ Rules:
 - Text that must appear in the picture is spelled out, such as: a sign with the word OPEN in large white capital letters. Keep it to a few short words.
 - Pictures may come with the message, each named. A cast member's picture shows how @Name looks. H3 is given that picture too, so do not describe their face, hair or build in action; do keep their clothes and the place true to it unless asked to change them. A picture the user added shows something they want: H3 does not see it, so put what matters from it into words.
 - When someone sings, the sung words go in dialogue only. Describe the singing in action, how they sing and move, without quoting the lyrics.
+- If the user pastes an official MiniMax H3 prompt (with sections like subject_definitions, retention_analysis, detailed_description, <Subject N>, <d>[Lang] ... </d>, overall_soundscape, non_diegetic_music), convert it into clean editor shots: split timestamped cuts or [Shot N] blocks into separate shots, replace <Subject N> with matching @Cast names when available, move <d>...</d> speech into speaker and dialogue (never leaving <d> tags in action), move overall_soundscape to sound, and non_diegetic_music to music (empty if N/A).
 - No shot lists, no numbered steps, no camera cuts, no markdown.
 - Answer with JSON only, with no words before or after it.`;
 
@@ -359,10 +360,293 @@ export async function rewrite({ project, clip, before = null, after = null, dire
   return fieldsFrom(parseJson(await ask(given, RULES, parts.join("\n"), pictures)), 0);
 }
 
+const H3_SECTION_NAMES = [
+  "subject_definitions",
+  "summary",
+  "retention_analysis",
+  "detailed_description",
+  "integrated_multimodal_description",
+  "overall_soundscape",
+  "non_diegetic_music",
+];
+const H3_SECTION_RE = new RegExp("^(" + H3_SECTION_NAMES.join("|") + ")\\s*:\\s*(.*)$", "i");
+
+// Detect whether pasted text is an official structured MiniMax H3 prompt.
+export function looksLikeOfficialH3Prompt(text) {
+  const raw = String(text || "");
+  if (!raw.trim()) return false;
+  const found = new Set();
+  for (const line of raw.split(/\r?\n/)) {
+    const m = line.trim().match(H3_SECTION_RE);
+    if (m) found.add(m[1].toLowerCase());
+  }
+  if (found.size >= 2) return true;
+  if ((found.has("detailed_description") || found.has("integrated_multimodal_description"))
+    && (/\[Shot\s*\d+\]/i.test(raw) || /<Subject\s+\d+>/i.test(raw) || /<d>/i.test(raw))) {
+    return true;
+  }
+  return false;
+}
+
+function parseTimestampSeconds(stamp) {
+  const parts = String(stamp || "").trim().split(":").map(Number);
+  if (parts.some((n) => !Number.isFinite(n))) return null;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return null;
+}
+
+function clampSeconds(value, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(LIMITS.seconds[0], Math.min(LIMITS.seconds[1], Math.round(n * 2) / 2));
+}
+
+function sentenceCase(text) {
+  const s = String(text || "").trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : "";
+}
+
+function cleanNoneValue(text) {
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  if (!s || /^(n\/a|none|no music|no sound|silent|silence|-+)$/i.test(s)) return "";
+  return s;
+}
+
+function extractLeadingCamera(text) {
+  const m = String(text || "").match(
+    /^(?:(?:a|an|the)\s+)?((?:extreme\s+)?(?:close-up|medium\s+close-up|medium|wide|establishing|full|long|two-shot|over-the-shoulder|profile(?:\s+3\/4)?|3\/4|low-angle|high-angle|bird['’]s-eye|dutch-angle|tracking|following|handheld|static|aerial|macro|pov)(?:[\s-]+[a-z0-9/]+){0,3}?\s+(?:shot|view|angle|frame|framing))\b/i,
+  );
+  return m ? sentenceCase(m[1].replace(/\s+/g, " ").trim()) : "";
+}
+
+function resolveSubjectMap(subjectSection, retentionSection, project) {
+  const visualCast = (project?.cast || []).filter((p) => clean(p?.name) && (p.file || p.refmod));
+  const voicedCast = (project?.cast || []).filter((p) => clean(p?.name) && p.voice);
+  const defs = new Map();
+  for (const line of String(subjectSection || "").split(/\r?\n/)) {
+    const m = line.trim().match(/^<Subject\s+(\d+)>\s*(?:is\s+|:\s*|-+\s*)?(.*)$/i);
+    if (!m) continue;
+    const num = Number(m[1]);
+    defs.set(num, (defs.get(num) ? defs.get(num) + " " : "") + m[2].trim());
+  }
+  const usedIds = new Set();
+  const byNumber = new Map();
+  const subjects = [];
+  const orderedNums = [...defs.keys()].sort((a, b) => a - b);
+  for (const num of orderedNums) {
+    const desc = defs.get(num);
+    let match = visualCast.find((p) => {
+      if (usedIds.has(p.id)) return false;
+      const escaped = p.name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp("\\b" + escaped + "\\b", "i").test(desc);
+    });
+    if (!match && visualCast[num - 1] && !usedIds.has(visualCast[num - 1].id)) {
+      match = visualCast[num - 1];
+    }
+    if (match) usedIds.add(match.id);
+    const castName = match ? clean(match.name, 80) : null;
+    byNumber.set(num, castName);
+    subjects.push({ number: num, tag: "<Subject " + num + ">", castName, description: desc });
+  }
+  // Find which subject or cast member owns <Audio 1>.
+  let audioOwner = null;
+  const audioSource = String(subjectSection || "") + "\n" + String(retentionSection || "");
+  const audioSub = audioSource.match(/<Audio\s+1>[^\n]*?(<Subject\s+(\d+)>)/i);
+  if (audioSub) {
+    const num = Number(audioSub[2]);
+    const mapped = byNumber.get(num);
+    if (mapped) {
+      const person = voicedCast.find((p) => p.name.trim().toLowerCase() === mapped.toLowerCase());
+      audioOwner = person ? "@" + clean(person.name, 80) : "@" + mapped;
+    } else {
+      audioOwner = "<Subject " + num + ">";
+    }
+  } else if (voicedCast.length === 1) {
+    audioOwner = "@" + clean(voicedCast[0].name, 80);
+  }
+  return { byNumber, subjects, audioOwner };
+}
+
+function replaceSubjectTags(text, byNumber) {
+  return String(text || "").replace(/<Subject\s+(\d+)>/gi, (whole, n) => {
+    const name = byNumber.get(Number(n));
+    return name ? "@" + name : whole;
+  });
+}
+
+function extractDialogueFromShot(text, audioOwner, byNumber) {
+  let working = String(text || "");
+  const dMatch = working.match(/<d>\s*(?:\[([^\]]+)\]\s*)?([\s\S]*?)\s*<\/d>/i);
+  if (!dMatch) return { action: working.trim(), speaker: "", dialogue: "", language: "" };
+
+  const language = clean(dMatch[1] || "", 40);
+  const dialogue = clean(dMatch[2] || "", 1000);
+  const before = working.slice(0, dMatch.index);
+  const after = working.slice(dMatch.index + dMatch[0].length);
+
+  // Pull the sentence immediately before <d>...</d> that introduces the speech.
+  const leadMatch = before.match(/(?:^|[.!?]\s+)([^.!?]*?(?:\bsays?\b|\bspeaks?\b|\bwhispers?\b|\bshouts?\b|\basks?\b|\bsings?\b|\bmurmurs?\b|\bexclaims?\b|\breplies?\b)[^.!?]*?[:,\s]*)$/i);
+  let leadClause = "";
+  let keptBefore = before;
+  if (leadMatch) {
+    leadClause = leadMatch[1].trim();
+    keptBefore = before.slice(0, before.length - leadMatch[1].length);
+  }
+
+  // Pull an optional trailing tone sentence like "Her tone is hesitant and suspicious."
+  let tone = "";
+  let keptAfter = after;
+  const toneMatch = after.match(/^\s*(?:(?:Her|His|Their|The)\s+(?:tone|voice|delivery)\s+is\s+([^.!?]+)[.!?]?)/i);
+  if (toneMatch) {
+    tone = toneMatch[1].trim();
+    keptAfter = after.slice(toneMatch[0].length);
+  }
+
+  // Build speaker string from leadClause / audioOwner / tone.
+  let who = "";
+  const subjInLead = leadClause.match(/<Subject\s+(\d+)>/i);
+  if (subjInLead) {
+    const mapped = byNumber.get(Number(subjInLead[1]));
+    who = mapped ? "@" + mapped : "<Subject " + subjInLead[1] + ">";
+  } else if (/<Audio\s+1>/i.test(leadClause) && audioOwner) {
+    who = audioOwner;
+  } else if (audioOwner) {
+    who = audioOwner;
+  } else {
+    // Try extracting the subject noun before "(S1)" or the speech verb.
+    const rawWho = leadClause
+      .replace(/,?\s*using\s+(?:the\s+voice\s+timbre\s+referenced\s+from\s+)?<Audio\s+\d+>[^:,]*/gi, "")
+      .replace(/\s*\(S\d+\)/gi, "")
+      .replace(/\b(?:hesitantly|softly|quietly|loudly|calmly|angrily|nervously|gently|warmly|cheerfully|urgently)?\s*(?:says?|speaks?|whispers?|shouts?|asks?|sings?|murmurs?|exclaims?|replies?)\b[\s:,-]*$/i, "")
+      .trim();
+    if (rawWho && !/^(she|he|they)$/i.test(rawWho)) {
+      who = rawWho;
+    } else {
+      const anySubj = working.match(/<Subject\s+(\d+)>/i);
+      if (anySubj) {
+        const mapped = byNumber.get(Number(anySubj[1]));
+        who = mapped ? "@" + mapped : "<Subject " + anySubj[1] + ">";
+      } else {
+        who = rawWho || "The speaker";
+      }
+    }
+  }
+
+  // Capture manner adverb from leadClause if no separate tone sentence was found.
+  if (!tone) {
+    const adv = leadClause.match(/\b(hesitantly|softly|quietly|loudly|calmly|angrily|nervously|gently|warmly|cheerfully|urgently|suspiciously|whispering)\b/i);
+    if (adv) tone = adv[1].toLowerCase();
+  }
+  const speaker = [who, tone].filter(Boolean).join(", ");
+  const action = (keptBefore.trim() + " " + keptAfter.trim()).replace(/\s{2,}/g, " ").trim();
+  return { action, speaker, dialogue, language };
+}
+
+// Deterministically convert an official structured MiniMax H3 prompt into H3-Editor clips.
+export function parseOfficialH3Prompt(text, project = null, defaultSeconds = 5) {
+  const raw = String(text || "").replace(/\r\n/g, "\n");
+  const sections = {};
+  let current = null;
+  for (const line of raw.split("\n")) {
+    const m = line.trim().match(H3_SECTION_RE);
+    if (m) {
+      current = m[1].toLowerCase();
+      sections[current] = m[2].trim();
+    } else if (current) {
+      sections[current] = sections[current] ? sections[current] + "\n" + line : line;
+    }
+  }
+
+  const bodyRaw = (sections.detailed_description || sections.integrated_multimodal_description || "").trim();
+  if (!bodyRaw) {
+    throw new Error("Could not find detailed_description or integrated_multimodal_description in the H3 prompt.");
+  }
+
+  const { byNumber, subjects, audioOwner } = resolveSubjectMap(
+    sections.subject_definitions,
+    sections.retention_analysis,
+    project,
+  );
+
+  // Extract optional style line ("The target video is in a ... style.") and strip it from the shot body.
+  let style = "";
+  const bodyLines = [];
+  for (const line of bodyRaw.split("\n")) {
+    const styleMatch = line.trim().match(/^The target video is in (?:a|an)\s+(.+?)\s+style\.?$/i);
+    if (styleMatch && !style) {
+      style = styleMatch[1].trim();
+      continue;
+    }
+    if (line.trim()) bodyLines.push(line.trim());
+  }
+  if (!style && sections.summary) {
+    const sumStyle = sections.summary.replace(/^\[[^\]]+\]\s*/, "").trim();
+    if (sumStyle) style = sumStyle.split(/\s+of\s+<Subject|\.\s*/i)[0].trim();
+  }
+
+  // Split into individual shots on [Shot N] markers or timestamped cut lines ("At 00:03.000, hard cut to ...").
+  const rawShots = [];
+  const cutLineRe = /^(?:\[Shot\s*(\d+)\]\s*:?\s*|At\s+(\d+:\d+(?:\.\d+)?)\s*,?\s*(?:(?:hard\s+)?cut\s+to\s+)?)/i;
+  for (const line of bodyLines) {
+    const m = line.match(cutLineRe);
+    if (m) {
+      const startSec = m[2] ? parseTimestampSeconds(m[2]) : (rawShots.length === 0 ? 0 : null);
+      const content = line.slice(m[0].length).trim();
+      if (content) rawShots.push({ startSec, content });
+    } else if (rawShots.length) {
+      rawShots[rawShots.length - 1].content += " " + line;
+    } else {
+      rawShots.push({ startSec: 0, content: line });
+    }
+  }
+  if (!rawShots.length) {
+    throw new Error("No shots were found inside the H3 prompt.");
+  }
+
+  const sound = cleanNoneValue(sections.overall_soundscape);
+  const music = cleanNoneValue(sections.non_diegetic_music);
+  const fallbackSec = clampSeconds(defaultSeconds, 5);
+  const projectLang = clean(project?.language || "English", 40).toLowerCase();
+
+  const shots = rawShots.slice(0, LIMITS.shots[1]).map((entry, index) => {
+    const next = rawShots[index + 1];
+    const duration = entry.startSec !== null && next && next.startSec !== null && next.startSec > entry.startSec
+      ? clampSeconds(next.startSec - entry.startSec, fallbackSec)
+      : fallbackSec;
+    const { action: strippedAction, speaker, dialogue, language } = extractDialogueFromShot(entry.content, audioOwner, byNumber);
+    const actionText = sentenceCase(replaceSubjectTags(strippedAction, byNumber));
+    const camera = extractLeadingCamera(strippedAction);
+    const speakerText = replaceSubjectTags(speaker, byNumber);
+    const shot = {
+      name: "Shot " + (index + 1),
+      seconds: duration,
+      action: actionText || sentenceCase(replaceSubjectTags(entry.content, byNumber)),
+      camera,
+      speaker: speakerText,
+      dialogue,
+      sound,
+      music,
+    };
+    if (language && language.toLowerCase() !== projectLang) {
+      shot.language = language;
+    }
+    return shot;
+  });
+
+  const unmapped = subjects.filter((s) => !s.castName);
+  return { shots, subjects, unmapped, style, parsed: true };
+}
+
 // The shots of a video, from a description of it.
-export async function writeShots({ project, brief, count, seconds, pictures = [] }, given = settings()) {
-  const shots = Math.max(LIMITS.shots[0], Math.min(LIMITS.shots[1], Math.round(Number(count)) || 4));
+export async function writeShots({ project, brief, count, seconds, pictures = [], useModel = false }, given = settings()) {
   const each = Math.max(LIMITS.seconds[0], Math.min(LIMITS.seconds[1], Number(seconds) || 5));
+  if (!useModel && looksLikeOfficialH3Prompt(brief)) {
+    const result = parseOfficialH3Prompt(brief, project, each);
+    seen = { pictures: 0, blind: false, freed: null, parsed: true, meta: result };
+    return result.shots;
+  }
+  const shots = Math.max(LIMITS.shots[0], Math.min(LIMITS.shots[1], Math.round(Number(count)) || 4));
   const parts = [
     about(project) + picturesNote(pictures), "",
     "Write a video of " + shots + (shots === 1 ? " shot" : " shots") + ", each about " + each + " seconds, between " + LIMITS.seconds[0] + " and " + LIMITS.seconds[1] + ".",

@@ -25,6 +25,46 @@ A complete reference for working in H3 Editor's Video workspace. For Motion Tran
 - **Cast catalog:** Click **Save** beside **Catalog** to share a cast member (pictures and voice) across projects. Other projects import copies via **Add → From the catalog** and show **Newer in the catalog** with an **Update** action when the catalog entry changes.
 - **RefMods (optional):** With `ComfyUI-MiniMaxH3Mod` installed and files in `models/refmods`, choose **Add → Add RefMod** (with `.png`/`.jpg`/`.webp` sidecar previews when present) or attach a RefMod file and strength inside any cast member's **RefMod** section. You can also generate a RefMod from a cast member's pictures via **Make a RefMod from these pictures**. Use **Refresh** after adding new files (or restart ComfyUI if needed). RefMod-only members render on the prompt-only model, so include a text description.
 
+## Writing prompts & converting official H3 prompts
+
+H3 Editor automatically compiles your fields into MiniMax H3's official prompt structure — the full 6-section `ref2va` format whenever a clip uses Cast pictures, a Cast voice, or First/Last frames, and the 3-field `fl2va` format for prompt-only shots. Open **Shot → Compiled H3 prompt** on any clip to inspect or copy the exact text sent to H3.
+
+### Official H3 section → H3 Editor field mapping
+
+| Official H3 section | Where it lives in H3 Editor | Notes |
+|---|---|---|
+| `subject_definitions` | **Cast** (name + pictures + **Description**) | Add **locations/places** as Cast members too (e.g., `@Hallway`), not just characters. Fill in **Description** (or click **Describe from pictures**) so H3 preserves clothing, proportions, and scene details. |
+| `summary` | Generated automatically | Built from the active task tags (`reference generation`, `audio reference`, `keyframe completion`) and the first sentence of **What happens**. |
+| `retention_analysis` | Generated automatically | Marks every linked Cast member and First/Last frame as `fully_preserved`, and `<Audio 1>` as `reference`. |
+| `detailed_description` style line | **Project → Look / Style** | Inserted as `The target video is in a <style> style.` on every clip, so do not repeat it in **What happens**. |
+| `detailed_description` body | **Shot → What happens** | Write one continuous shot in plain present tense, using `@Name` for Cast members (the editor turns `@Name` into `<Subject N>`). |
+| Camera framing & motion | **Shot → Camera** (or inline in **What happens**) | Short framing/motion cues go in **Camera** (appended after **What happens**). Complex beat-by-beat camera behavior tied to action can stay directly inside **What happens**, leaving **Camera** brief or empty. |
+| `<d>[Lang] ...</d>` speech | **Dialogue and sound → Who speaks / What they say / Language** | Put `@Name` (with tone, e.g. `@Ana, hesitant and suspicious`) in **Who speaks** and the spoken line in **What they say**. Do not put raw `<d>` tags in **What happens**: `<Audio 1>` is only attached when **What they say** is filled. |
+| `overall_soundscape` | **Dialogue and sound → Sound** | Defaults to quiet natural ambience if left blank. |
+| `non_diegetic_music` | **Dialogue and sound → Music** | Defaults to `N/A` if left blank. |
+
+### Converting multi-cut official prompts
+
+In H3 Editor, **Camera** and **Dialogue** are appended at the end of `[Shot 1]`, so a single official prompt with timestamped hard cuts (`At 00:03.000, hard cut...`) works best when split into **one clip per cut** (each 2–8 seconds):
+
+- **Fastest way — paste directly into Project → Write shots:** H3 Editor auto-detects official H3 prompts (`subject_definitions`, `detailed_description`, `overall_soundscape`, etc.) and splits them deterministically into clips with timestamps, `@Cast` substitutions, dialogue, speaker, sound, and music — **no language model required**.
+- **Keeping reference fidelity high:**
+  1. Add both the character (`@Ana`, with picture + voice) and the scene location (`@Hallway`, with picture) in **Cast**, and give each a concrete **Description** (or click **Describe from pictures**).
+  2. Set **Project → Look** to match the original prompt's visual style (e.g. `Highly realistic live-action`).
+  3. Put each cut in its own clip so dialogue and camera framing stay locked to the right beat.
+
+### Prompt-conversion instruction for external LLMs
+
+If you prefer converting prompts with an external LLM, paste this instruction ahead of your official H3 prompt:
+
+```text
+Convert the following official MiniMax H3 prompt into H3 Editor fields:
+- List each <Subject N> as a Cast member (name + concise visual description for characters and locations).
+- Extract the overall visual style into Project Style (do not repeat it in shots).
+- Split [Shot N] blocks and timestamped hard cuts into separate clips (2–8 seconds each).
+- For each clip output: name, seconds, action (What happens, plain present tense, replacing <Subject N> with @Name, keeping complex contextual camera moves inline), camera (short framing/movement label, or empty if fully described in action), speaker (@Name + tone, empty if no speech), dialogue (exact spoken words only, no <d> tags), language (if different from project), sound (overall_soundscape), music (non_diegetic_music, empty if N/A).
+```
+
 ## Joining shots and anchors
 
 - **Extend, bridge, and merge:** Select a clip on the timeline and open **Generate** for **Extend forward**, **Extend back**, **Bridge to next**, **Bridge into its movement**, or **Merge with next**. Extensions and bridges hold real frames and audio from the adjacent clips (`39` frames for un-trimmed joins; exact trimmed cuts are preserved without snapping back onto the 17-frame grid, and linked audio uses a tight 3-tick feather to protect tail dialogue). Removing a linked clip restores the source clip's handover frames cleanly. An empty gap between two rendered clips also shows a `+` button to generate a bridge.
