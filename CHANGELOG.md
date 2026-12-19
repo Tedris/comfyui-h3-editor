@@ -5,6 +5,13 @@ What changed in each release of H3 Editor, newest first. Versions follow
 version can change how projects or the API behave, and the entry says so.
 Each release is a tag on GitHub, `v` followed by the version.
 
+## 0.20.0, 2026-12-19
+
+- **Convert structured MiniMax H3 prompts in Write shots.** Paste an official H3 prompt to preview up to 12 editable clips without a language model. The editor splits shots at `[Shot N]` markers and timestamped cuts, uses timestamps to estimate durations, and extracts camera cues, dialogue, sound and music. Review Cast matches before adding clips. The editor matches subjects by name or Cast order and flags unmatched subjects.
+- **Preview and copy the compiled prompt.** Open **Shot → Compiled H3 prompt** on a standard generation clip to see the prompt-only (fl2va) or reference (ref2va) text before rendering. **Refresh** includes unsaved edits. The new `POST /h3take/api/project/{name}/prompt` endpoint also accepts a saved clip ID.
+- **Guides and discussions.** The README now links to separate editor, motion transfer and sprite guides and to GitHub Discussions, with forms for questions, ideas, prompts and workflows, and show and tell.
+- **For developers.** Backend modules moved into `h3_editor/`. Update any direct imports of those modules. The ComfyUI entry point remains at the pack root.
+
 ## 0.19.2, 2026-12-09
 
 - **Motion Transfer keeps Draft (quick preview) sticky across the dialog, Inspector, and Motion pipeline tab.** Previously, selecting **Draft (quick preview)** and clicking **Save & render** queued a draft render but saved `preset: "realism_fast"` without recording draft mode — causing **Edit settings** to jump back to **Natural Skin · Fast (1088p)** on reopen, the Inspector card to show the 1088p badge, and the Motion pipeline tab to show stale or 1088p double-latent-carry details. Motion clips now persist `quality: "draft"` (while preserving your chosen final preset for when you later click **Re-render final**), display **Draft (quick preview)** with accurate 124f single-pass windows across all views, and refresh the Motion tab immediately on save.
