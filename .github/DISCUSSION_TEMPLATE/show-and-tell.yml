@@ -1,0 +1,33 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share finished videos, motion transfer results, and sprites made with H3 Editor.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What did you make?
+      options:
+        - Finished video
+        - Motion transfer
+        - Sprites
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: result
+    attributes:
+      label: Result
+      description: Link or attach the video, stills, or sprite atlas, and say what you made.
+    validations:
+      required: true
+
+  - type: textarea
+    id: how
+    attributes:
+      label: How you made it
+      description: Models, settings, motion transfer mode, or sprite setup. Optional.
+    validations:
+      required: false

@@ -1,0 +1,29 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Suggest a feature or improvement for H3 Editor.
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: Feature request
+      description: What should H3 Editor do?
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it would help
+      description: The problem this solves, or who it helps.
+    validations:
+      required: true
+
+  - type: textarea
+    id: how
+    attributes:
+      label: How it might work
+      description: Optional sketch of the UI, workflow, or behavior.
+    validations:
+      required: false

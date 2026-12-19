@@ -8,7 +8,7 @@
 **A timeline video editor for MiniMax H3, built right inside ComfyUI.**  
 Write shots, render picture and synchronized sound on your own GPU, and cut them together — without wiring node graphs by hand.
 
-**[Project site & demo](https://igorls.github.io/comfyui-h3-editor/)** · **[Editor guide](docs/editor-guide.md)** · **[Models & quality](docs/models.md)** · **[Changelog](CHANGELOG.md)**
+**[Project site & demo](https://igorls.github.io/comfyui-h3-editor/)** · **[Editor guide](docs/editor-guide.md)** · **[Models & quality](docs/models.md)** · **[Changelog](CHANGELOG.md)** · **[Discussions](https://github.com/igorls/comfyui-h3-editor/discussions)**
 
 ![H3 Editor: the clips and cast, the viewer, a clip's shot in the panel on the right, and a four-shot cut with its sound on the timeline](docs/images/editor.jpg)
 

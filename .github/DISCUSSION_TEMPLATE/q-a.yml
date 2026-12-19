@@ -1,0 +1,48 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask for help with H3 Editor. The details below help others reproduce the problem and suggest a fix.
+
+  - type: input
+    id: h3-editor-version
+    attributes:
+      label: H3 Editor version
+      description: The version you installed, from the ComfyUI custom node list, a release tag, or a git commit.
+      placeholder: "e.g. 0.19.2"
+    validations:
+      required: true
+
+  - type: input
+    id: comfyui-version
+    attributes:
+      label: ComfyUI version
+      description: From ComfyUI's About dialog or the startup log.
+      placeholder: "e.g. 0.44.0"
+    validations:
+      required: true
+
+  - type: input
+    id: gpu-vram
+    attributes:
+      label: GPU and VRAM
+      description: GPU model and how much VRAM it has.
+      placeholder: "e.g. RTX 4090, 24 GB"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you tried, what you expected, and what actually happened. Paste error text if you have it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Workflow
+      description: Paste the workflow, shot settings, or compiled prompt when they matter. You can also attach a screenshot or JSON file.
+    validations:
+      required: false

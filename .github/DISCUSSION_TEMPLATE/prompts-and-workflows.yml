@@ -1,0 +1,34 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share shots, compiled prompts, and workflows. You can also post an official MiniMax H3 prompt and how you converted it for H3 Editor.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What are you sharing?
+      options:
+        - Shot
+        - Compiled prompt
+        - Workflow
+        - Official MiniMax H3 prompt conversion
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: content
+    attributes:
+      label: Prompt, shot, or workflow
+      description: Paste the shot text, compiled prompt, workflow JSON, or the official MiniMax H3 prompt you converted.
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Models, Cast, settings, or how you converted an official prompt. Optional.
+    validations:
+      required: false
